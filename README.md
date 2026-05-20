@@ -37,6 +37,75 @@ The full brief lives at [`docs/The Greenfield Games Ep 4.pdf`](docs/The%20Greenf
 - **ESLint 10** + `typescript-eslint`
 - **Netlify** for deployment (see `netlify.toml`)
 
+## Setup
+
+If a human is doing the Supabase signup, this section is the checklist they follow.
+
+### Prerequisites
+
+- Node 20+ (Netlify builds on Node 22 — see `netlify.toml`)
+- [Supabase CLI](https://supabase.com/docs/guides/cli) — `brew install supabase/tap/supabase`
+
+### Step 1 — Provision a Supabase project
+
+1. Sign in at [supabase.com/dashboard](https://supabase.com/dashboard) (use the OrchidStudio org or shared workspace).
+2. Click **New project**. Name it `potion`. Pick a region close to the team.
+3. Save the **database password** — you will need it for `SUPABASE_DB_PASSWORD`.
+
+### Step 2 — Configure env vars
+
+```bash
+cp .env.example .env.local
+```
+
+Open `.env.local` and fill values from the Supabase dashboard:
+
+- `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` — **Project Settings -> API**
+- `SUPABASE_SERVICE_ROLE_KEY` — **Project Settings -> API** (server-only, never expose to the browser)
+- `SUPABASE_PROJECT_ID` — **Project Settings -> General -> Reference ID**
+- `SUPABASE_DB_PASSWORD` — the password chosen in Step 1
+- `SUPABASE_ACCESS_TOKEN` — generate at [supabase.com/dashboard/account/tokens](https://supabase.com/dashboard/account/tokens) (also used by the Supabase MCP server in `.mcp.json`)
+
+### Step 3 — Install dependencies
+
+```bash
+npm install
+```
+
+### Step 4 — Apply migrations
+
+Against the hosted Supabase project:
+
+```bash
+supabase link --project-ref $SUPABASE_PROJECT_ID
+supabase db push
+```
+
+Or for a fully local stack (boots Postgres + Studio on ports 54331-54334):
+
+```bash
+supabase start
+supabase db reset
+```
+
+### Step 5 — Run the app
+
+```bash
+npm run dev
+```
+
+### Netlify deployment
+
+Build command and publish dir are defined in `netlify.toml` (`npm run build` -> `dist`).
+
+In the Netlify dashboard under **Site settings -> Environment variables**, set the following for **Production** and **Deploy Previews**:
+
+- `VITE_SUPABASE_URL`
+- `VITE_SUPABASE_ANON_KEY`
+- `SUPABASE_SERVICE_ROLE_KEY` (server-only — used by Netlify Functions, never bundled to the client)
+
+Whenever a new env var is added to `.env.example`, mirror it into Netlify before the next deploy.
+
 ## Scripts
 
 ```bash
