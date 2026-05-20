@@ -1,0 +1,35 @@
+// Discriminated-union value types per property kind.
+// These are the JSON shapes that live in documents.properties.
+
+export type {
+  TextValue,
+  NumberValue,
+  SelectValue,
+  MultiSelectValue,
+  StatusValue,
+  DatePropertyValue,
+  PersonValue,
+  CheckboxValue,
+  UrlValue,
+  EmailValue,
+  RelationValue,
+  AnyPropertyValue as PropertyValue,
+  RegistryPropertyType as PropertyType,
+  ConfigFor,
+  ValueFor,
+  PropertyKindMap,
+  // Configs
+  TextConfig,
+  NumberConfig,
+  SelectConfig,
+  MultiSelectConfig,
+  StatusConfig,
+  StatusGroup,
+  StatusOption,
+  DateConfig,
+  PersonConfig,
+  CheckboxConfig,
+  UrlConfig,
+  EmailConfig,
+  RelationConfig,
+} from "@/types/properties";
