@@ -1,37 +1,36 @@
 -- ============================================================
--- 0005_rls.sql — Row-Level Security policies
+-- 0005_rls.sql — Row-Level Security policies for the 6-table model.
 -- ============================================================
+-- Matches src/types/schema.ts and docs/RESEARCH.md.
+--
 -- Policy matrix (rough):
+--   table                  | select                       | insert            | update           | delete
+--   -----------------------|------------------------------|-------------------|------------------|-----------------------
+--   users                  | self OR shares-workspace     | self              | self             | (none)
+--   workspaces             | workspace member             | self as created_by| owner/admin      | owner only
+--   workspace_memberships  | self OR same-workspace       | owner/admin       | owner/admin      | owner/admin
+--   pages                  | workspace member (live) OR   | workspace member  | workspace member | creator OR
+--                          |   creator/admin on archived  |                   |                  |   workspace admin
+--   views                  | workspace member of parent   | workspace member  | workspace member | workspace member
+--                          |   database page              |                   |                  |
+--   shares                 | workspace member of page     | workspace member  | creator OR admin | creator OR admin
 --
---   table                       | select                                   | insert                              | update                              | delete
---   ----------------------------|------------------------------------------|-------------------------------------|-------------------------------------|--------------------------------
---   users                       | self OR shares-workspace                 | self (via auth trigger)             | self only                           | self only
---   workspaces                  | workspace member                         | any authenticated                   | owner/admin                         | owner only
---   workspace_memberships       | self OR same-workspace                   | owner/admin                         | owner/admin                         | owner/admin
---   documents                   | workspace member AND viewer access AND   | workspace member                    | editor/full_access OR owner/admin   | full_access OR owner
---                               |   (not archived OR owner/admin)          |                                     |                                     |
---   collection_property_defs    | viewer on parent collection              | editor on parent collection         | editor on parent collection         | editor on parent collection
---   collection_views            | viewer on parent collection              | editor on parent collection         | editor on parent collection         | editor on parent collection
---   workspace_invites           | owner/admin                              | owner/admin                         | owner/admin                         | owner/admin
---   document_permissions        | self OR doc full_access                  | doc full_access OR ws owner/admin   | doc full_access OR ws owner/admin   | doc full_access OR ws owner/admin
+-- Token-bearer access to a shared page (read/write via Share.token) is NOT
+-- represented in these policies. It is handled by a server-side RPC that
+-- uses the service-role key, validates the token, and returns the page
+-- payload directly. This keeps RLS itself simple and JWT-only.
 --
--- Helper functions live in the `private` schema with SECURITY DEFINER
--- and a locked-down search_path to avoid policy recursion + injection.
---
--- NOTE: This migration assumes the table/column conventions agreed in
--- the swarm (see PR body). If Lane B's PR uses different names, this
--- will conflict and the reviewer will reconcile.
--- ============================================================
-
--- ------------------------------------------------------------
--- Private schema + helper functions
--- ------------------------------------------------------------
+-- Helper functions live in a `private` schema with SECURITY DEFINER and a
+-- locked-down search_path to avoid policy recursion + search-path injection.
 
 create schema if not exists private;
 revoke all on schema private from public;
 grant usage on schema private to postgres, anon, authenticated, service_role;
 
--- Is the current user a member of the given workspace?
+-- ------------------------------------------------------------
+-- Helper functions
+-- ------------------------------------------------------------
+
 create or replace function private.is_workspace_member(workspace_uuid uuid)
 returns boolean
 language sql
@@ -47,7 +46,6 @@ as $$
   );
 $$;
 
--- Is the current user an owner or admin of the given workspace?
 create or replace function private.is_workspace_admin(workspace_uuid uuid)
 returns boolean
 language sql
@@ -60,11 +58,10 @@ as $$
     from public.workspace_memberships m
     where m.workspace_id = workspace_uuid
       and m.user_id = auth.uid()
-      and m.role in ('owner', 'admin')
+      and m.role in ('owner','admin')
   );
 $$;
 
--- Is the current user the owner of the given workspace?
 create or replace function private.is_workspace_owner(workspace_uuid uuid)
 returns boolean
 language sql
@@ -81,113 +78,34 @@ as $$
   );
 $$;
 
--- Rank of document-permission roles (higher = more powerful).
-create or replace function private.doc_role_rank(role text)
-returns int
-language sql
-immutable
-as $$
-  select case role
-    when 'full_access' then 3
-    when 'editor'      then 2
-    when 'viewer'      then 1
-    else 0
-  end;
-$$;
-
--- Effective access for the current user to a document.
--- Returns true when:
---   * caller is a workspace owner/admin (always full_access), OR
---   * an explicit document_permissions row meets min_role, OR
---   * caller is a workspace member (fallback = viewer-equivalent and
---     therefore only sufficient when min_role = 'viewer').
-create or replace function private.has_document_access(
-  doc_uuid uuid,
-  min_role text default 'viewer'
-)
-returns boolean
-language plpgsql
-stable
-security definer
-set search_path = public, pg_temp
-as $$
-declare
-  ws_id uuid;
-  is_admin boolean;
-  explicit_rank int;
-  min_rank int := private.doc_role_rank(min_role);
-begin
-  select d.workspace_id into ws_id
-  from public.documents d
-  where d.id = doc_uuid;
-
-  if ws_id is null then
-    return false;
-  end if;
-
-  -- Caller must at minimum be a workspace member.
-  if not private.is_workspace_member(ws_id) then
-    return false;
-  end if;
-
-  -- Owner / admin shortcuts to full_access.
-  select private.is_workspace_admin(ws_id) into is_admin;
-  if is_admin then
-    return true;
-  end if;
-
-  -- Explicit per-document grant.
-  select max(private.doc_role_rank(p.role))
-    into explicit_rank
-  from public.document_permissions p
-  where p.document_id = doc_uuid
-    and p.user_id = auth.uid();
-
-  if explicit_rank is not null and explicit_rank >= min_rank then
-    return true;
-  end if;
-
-  -- Fallback: workspace membership grants viewer.
-  return min_rank <= 1;
-end;
-$$;
-
--- Is the current user the owner (creator) of the document?
-create or replace function private.is_document_owner(doc_uuid uuid)
-returns boolean
+-- Look up the workspace that owns a given page. Used by views/shares
+-- policies so they piggyback on the page's workspace membership.
+create or replace function private.page_workspace(page_uuid uuid)
+returns uuid
 language sql
 stable
 security definer
 set search_path = public, pg_temp
 as $$
-  select exists (
-    select 1
-    from public.documents d
-    where d.id = doc_uuid
-      and d.created_by = auth.uid()
-  );
+  select workspace_id from public.pages where id = page_uuid;
 $$;
 
 -- ------------------------------------------------------------
 -- Enable + force RLS on every table
 -- ------------------------------------------------------------
 
-alter table public.users                    enable row level security;
-alter table public.users                    force  row level security;
-alter table public.workspaces               enable row level security;
-alter table public.workspaces               force  row level security;
-alter table public.workspace_memberships    enable row level security;
-alter table public.workspace_memberships    force  row level security;
-alter table public.documents                enable row level security;
-alter table public.documents                force  row level security;
-alter table public.collection_property_defs enable row level security;
-alter table public.collection_property_defs force  row level security;
-alter table public.collection_views         enable row level security;
-alter table public.collection_views         force  row level security;
-alter table public.workspace_invites        enable row level security;
-alter table public.workspace_invites        force  row level security;
-alter table public.document_permissions     enable row level security;
-alter table public.document_permissions     force  row level security;
+alter table public.users                 enable row level security;
+alter table public.users                 force  row level security;
+alter table public.workspaces            enable row level security;
+alter table public.workspaces            force  row level security;
+alter table public.workspace_memberships enable row level security;
+alter table public.workspace_memberships force  row level security;
+alter table public.pages                 enable row level security;
+alter table public.pages                 force  row level security;
+alter table public.views                 enable row level security;
+alter table public.views                 force  row level security;
+alter table public.shares                enable row level security;
+alter table public.shares                force  row level security;
 
 -- ------------------------------------------------------------
 -- users
@@ -261,158 +179,89 @@ create policy memberships_delete_admin
   using (private.is_workspace_admin(workspace_id));
 
 -- ------------------------------------------------------------
--- documents
+-- pages
 -- ------------------------------------------------------------
 
-create policy documents_select_viewer
-  on public.documents for select
+create policy pages_select_member
+  on public.pages for select
   using (
     private.is_workspace_member(workspace_id)
-    and private.has_document_access(id, 'viewer')
     and (
       archived_at is null
-      or private.is_workspace_admin(workspace_id)
       or created_by = auth.uid()
+      or private.is_workspace_admin(workspace_id)
     )
   );
 
-create policy documents_insert_member
-  on public.documents for insert
+create policy pages_insert_member
+  on public.pages for insert
   with check (
     private.is_workspace_member(workspace_id)
     and created_by = auth.uid()
   );
 
-create policy documents_update_editor
-  on public.documents for update
-  using (private.has_document_access(id, 'editor'))
-  with check (private.has_document_access(id, 'editor'));
+create policy pages_update_member
+  on public.pages for update
+  using (private.is_workspace_member(workspace_id))
+  with check (private.is_workspace_member(workspace_id));
 
-create policy documents_delete_full_access
-  on public.documents for delete
+create policy pages_delete_creator_or_admin
+  on public.pages for delete
   using (
-    private.has_document_access(id, 'full_access')
-    or private.is_workspace_owner(workspace_id)
+    created_by = auth.uid()
+    or private.is_workspace_admin(workspace_id)
   );
 
 -- ------------------------------------------------------------
--- collection_property_defs  (piggybacks on parent collection doc)
+-- views  (piggyback on parent database page's workspace membership)
 -- ------------------------------------------------------------
 
-create policy property_defs_select_viewer
-  on public.collection_property_defs for select
-  using (private.has_document_access(collection_id, 'viewer'));
+create policy views_select_member
+  on public.views for select
+  using (private.is_workspace_member(private.page_workspace(database_id)));
 
-create policy property_defs_insert_editor
-  on public.collection_property_defs for insert
-  with check (private.has_document_access(collection_id, 'editor'));
+create policy views_insert_member
+  on public.views for insert
+  with check (private.is_workspace_member(private.page_workspace(database_id)));
 
-create policy property_defs_update_editor
-  on public.collection_property_defs for update
-  using (private.has_document_access(collection_id, 'editor'))
-  with check (private.has_document_access(collection_id, 'editor'));
+create policy views_update_member
+  on public.views for update
+  using (private.is_workspace_member(private.page_workspace(database_id)))
+  with check (private.is_workspace_member(private.page_workspace(database_id)));
 
-create policy property_defs_delete_editor
-  on public.collection_property_defs for delete
-  using (private.has_document_access(collection_id, 'editor'));
-
--- ------------------------------------------------------------
--- collection_views  (piggybacks on parent collection doc)
--- ------------------------------------------------------------
-
-create policy views_select_viewer
-  on public.collection_views for select
-  using (private.has_document_access(collection_id, 'viewer'));
-
-create policy views_insert_editor
-  on public.collection_views for insert
-  with check (private.has_document_access(collection_id, 'editor'));
-
-create policy views_update_editor
-  on public.collection_views for update
-  using (private.has_document_access(collection_id, 'editor'))
-  with check (private.has_document_access(collection_id, 'editor'));
-
-create policy views_delete_editor
-  on public.collection_views for delete
-  using (private.has_document_access(collection_id, 'editor'));
+create policy views_delete_member
+  on public.views for delete
+  using (private.is_workspace_member(private.page_workspace(database_id)));
 
 -- ------------------------------------------------------------
--- workspace_invites
+-- shares  (workspace-member readable; creator/admin manageable)
 -- ------------------------------------------------------------
 
-create policy invites_select_admin
-  on public.workspace_invites for select
-  using (private.is_workspace_admin(workspace_id));
+create policy shares_select_member
+  on public.shares for select
+  using (private.is_workspace_member(private.page_workspace(page_id)));
 
-create policy invites_insert_admin
-  on public.workspace_invites for insert
+create policy shares_insert_member
+  on public.shares for insert
   with check (
-    private.is_workspace_admin(workspace_id)
-    and invited_by = auth.uid()
+    private.is_workspace_member(private.page_workspace(page_id))
+    and created_by = auth.uid()
   );
 
-create policy invites_update_admin
-  on public.workspace_invites for update
-  using (private.is_workspace_admin(workspace_id))
-  with check (private.is_workspace_admin(workspace_id));
-
-create policy invites_delete_admin
-  on public.workspace_invites for delete
-  using (private.is_workspace_admin(workspace_id));
-
--- ------------------------------------------------------------
--- document_permissions
--- ------------------------------------------------------------
-
-create policy doc_perms_select_self_or_owner
-  on public.document_permissions for select
+create policy shares_update_creator_or_admin
+  on public.shares for update
   using (
-    user_id = auth.uid()
-    or private.has_document_access(document_id, 'full_access')
-  );
-
-create policy doc_perms_insert_full_access
-  on public.document_permissions for insert
-  with check (
-    private.has_document_access(document_id, 'full_access')
-    or exists (
-      select 1
-      from public.documents d
-      where d.id = document_id
-        and private.is_workspace_admin(d.workspace_id)
-    )
-  );
-
-create policy doc_perms_update_full_access
-  on public.document_permissions for update
-  using (
-    private.has_document_access(document_id, 'full_access')
-    or exists (
-      select 1
-      from public.documents d
-      where d.id = document_id
-        and private.is_workspace_admin(d.workspace_id)
-    )
+    created_by = auth.uid()
+    or private.is_workspace_admin(private.page_workspace(page_id))
   )
   with check (
-    private.has_document_access(document_id, 'full_access')
-    or exists (
-      select 1
-      from public.documents d
-      where d.id = document_id
-        and private.is_workspace_admin(d.workspace_id)
-    )
+    created_by = auth.uid()
+    or private.is_workspace_admin(private.page_workspace(page_id))
   );
 
-create policy doc_perms_delete_full_access
-  on public.document_permissions for delete
+create policy shares_delete_creator_or_admin
+  on public.shares for delete
   using (
-    private.has_document_access(document_id, 'full_access')
-    or exists (
-      select 1
-      from public.documents d
-      where d.id = document_id
-        and private.is_workspace_admin(d.workspace_id)
-    )
+    created_by = auth.uid()
+    or private.is_workspace_admin(private.page_workspace(page_id))
   );
