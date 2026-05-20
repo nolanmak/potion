@@ -11,8 +11,10 @@
     "db:types": "./scripts/db-gen-types.sh"
   },
   "dependencies": {
+    "@supabase/supabase-js": "^2.106.0",
     "react": "^19.2.6",
-    "react-dom": "^19.2.6"
+    "react-dom": "^19.2.6",
+    "react-router-dom": "^7.15.1"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
