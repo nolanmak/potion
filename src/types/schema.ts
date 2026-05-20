@@ -1,6 +1,6 @@
 // ============================================================
 // Potion — Collaboration Platform Schema
-// 5 tables: User, Workspace, WorkspaceMember, Page, View, Share
+// 6 tables: User, Workspace, WorkspaceMember, Page, View, Share
 // Editor content lives in Yjs/Plate via Hocuspocus, not here.
 // ============================================================
 
