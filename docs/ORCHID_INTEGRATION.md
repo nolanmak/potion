@@ -15,7 +15,7 @@ Orchid (https://github.com/OrchidStudio/orchid) is a Tauri 1.4 desktop app (Reac
   - Modify: `frontend/src/v2/components/modals/export/useExportHandlers.ts`, `ExportButton.tsx`, `GlobalExportModal.tsx` to add a Potion option.
   - Modify: `frontend/src/v2/components/icons/IntegrationIcons.tsx` for a `PotionIcon`.
 - **Potion modules reused:**
-  - REST handler `POST /api/import/orchid-session` (to be built) → creates a `Document` (and optionally a `Collection` row if the workspace has a "Sessions" collection) using `src/types/schema.ts`.
+  - REST handler `POST /api/import/orchid-session` (to be built) → creates a `Page` (and optionally a row in a "Sessions" database page) using `src/types/schema.ts`.
   - Plate.js Markdown deserializer to convert Orchid's Markdown summary into Plate AST → seeded into the Yjs doc.
 - **Effort:** Small. ~1 day. Mostly forking the existing modal + writing one Potion endpoint.
 - **Open questions:** Auth — does the modal use a Potion API token entered by the user, or piggyback on Firebase? For hackathon: simple bearer token in modal field.
@@ -28,18 +28,18 @@ Orchid (https://github.com/OrchidStudio/orchid) is a Tauri 1.4 desktop app (Reac
   - Possibly add an "Copy Potion embed link" item to `HighlightItemDropdownMenu.tsx` and the summary header.
 - **Potion modules reused:**
   - Plate.js media/embed node infrastructure (already on the roadmap — see RESEARCH.md "Slash command: link share card").
-  - `SlashAction { type: "embed_url" }` from `src/types/schema.ts`.
+  - Plate.js media/embed node infrastructure for URL embeds.
 - **Effort:** Medium. ~1–1.5 days. Mostly Potion-side (custom Plate node + fetcher); Orchid only needs a read endpoint.
 - **Open questions:** Where does Orchid host this endpoint? Today reads go through Qdrant + Firebase. May need a thin proxy or signed-URL scheme.
 
 ### 3. Orchid project notes ⇄ Potion collection sync
-**Pitch:** Map an Orchid Project's `ProjectNote[]` to a Potion Collection where each note is a Document with `text`, `starred` (checkbox), `created_at` (date) properties.
+**Pitch:** Map an Orchid Project's `ProjectNote[]` to a Potion database `Page` where each note is a child `Page` (row) with `text`, `checkbox`, `date` properties.
 
 - **Orchid files to add/change:**
   - New service: `frontend/src/services/potionSync.ts` (bidirectional or write-only at first).
   - Modify: `v2/state/` for project note store to emit change events that the sync service can subscribe to.
 - **Potion modules reused:**
-  - `Collection` + `PropertyDef[]` + `Document.properties` from `src/types/schema.ts` — schema already supports `text`, `checkbox`, `date`, `select` which covers all `ProjectNotePayload` fields.
+  - `Page` (with `type: "database"`, `schema: PropertyDef[]`) + child `Page` rows with `properties` from `src/types/schema.ts` — schema already supports `text`, `checkbox`, `date`, `select` which covers all `ProjectNotePayload` fields.
   - REST upsert endpoint(s) on Potion side.
 - **Effort:** Medium-large. ~2 days. Conflict resolution and reverse-direction sync are the time sinks.
 - **Open questions:** One-way (Orchid → Potion) is hackathon-realistic; bidirectional needs ID mapping table + last-write-wins or CRDT bridging.
@@ -62,7 +62,7 @@ Orchid (https://github.com/OrchidStudio/orchid) is a Tauri 1.4 desktop app (Reac
 - **Orchid files to add/change:**
   - Expose `frontend/src/services/agents/` orchestration as a tenant-aware HTTPS endpoint (does not exist today — Orchid is desktop-only).
 - **Potion modules reused:**
-  - `SlashCommand` registry in `src/types/schema.ts` — add a new `SlashAction` variant `{ type: "ai_assistant"; provider: "orchid" }`.
+  - Slash command registry in Plate.js config — add a new command entry for the Orchid AI provider.
 - **Effort:** Largest. ~3+ days; requires standing up an Orchid-hosted inference service. **Not realistic for hackathon** — listed for completeness.
 - **Open questions:** Where does the model run? Today Orchid does inference locally via ONNX + remote provider keys. Server-side equivalent is a project unto itself.
 
@@ -73,7 +73,7 @@ Orchid (https://github.com/OrchidStudio/orchid) is a Tauri 1.4 desktop app (Reac
 - **Tauri ↔ web bridge.** Orchid is a Tauri desktop app; calling `https://potion.app` from the renderer is fine, but embedding Potion in an iframe inside Tauri requires CSP `frame-src` adjustments in `tauri.conf.json` and may run into cookie/SameSite issues for the embed scenario.
 - **Yjs persistence and CRDT semantics.** Orchid has no concept of CRDT documents — naive sync of Plate content would clobber concurrent edits. Anything bidirectional needs y-protocols on both sides or strict source-of-truth rules (Potion authoritative for doc text, Orchid authoritative for transcript/highlight payloads).
 - **Qdrant vs. Postgres semantics.** Orchid's primary store is a vector DB optimized for similarity search; Potion is row-oriented Postgres. Property filters (`gt`/`lt`/`equals`) work natively in Postgres JSONB, awkwardly in Qdrant. Sync is fine; live mirroring is not.
-- **Workspace/project mapping.** Orchid `Project` ≠ Potion `Workspace`. We need an explicit mapping table (`orchid_project_id → potion_workspace_id` and optionally `→ potion_collection_id`) maintained on the integration side.
+- **Workspace/project mapping.** Orchid `Project` ≠ Potion `Workspace`. We need an explicit mapping table (`orchid_project_id → potion_workspace_id` and optionally `→ potion_database_page_id`) maintained on the integration side.
 - **Schema drift after hackathon.** Whatever schema Orchid integrates against will become a contract. Keep it versioned and behind an `/api/v1/` prefix from day one.
 
 ## "Build for integration" checklist
@@ -83,12 +83,12 @@ Hackathon tasks Potion should accept now to keep the Orchid merge path cheap:
 - [ ] **Stable typed schema export.** Treat `src/types/schema.ts` as the public contract; add a `src/types/index.ts` barrel and never break field names without a version bump. Publish the types as a buildable package (`@potion/schema`) so Orchid can `npm install` it.
 - [ ] **Embeddable editor component.** Surface the Plate.js editor as `<PotionEditor documentId workspaceId readOnly?>` — no implicit dependencies on the global app shell, no hard-coded routing, no global state that can't be overridden via props or a Provider.
 - [ ] **No hard auth coupling in API routes.** Every write endpoint accepts an `Authorization: Bearer <token>` header; the token verifier is a single replaceable function (`verifyToken(token) → { userId, workspaceId }`). For hackathon ship a stub that accepts a long-lived API key per workspace.
-- [ ] **REST import endpoint stub.** Even a noop `POST /api/v1/import/orchid-session` that 200s and writes a document with a Markdown body unlocks scenario 1.
+- [ ] **REST import endpoint stub.** Even a noop `POST /api/v1/import/orchid-session` that 200s and writes a Page with a Markdown body unlocks scenario 1.
 - [ ] **Markdown ↔ Plate converter exposed as a util.** Wrap whichever Plate plugin handles MD (Plate has `markdown-serializer`) and export `markdownToPlate(md): PlateValue` and `plateToMarkdown(value): string` from `src/lib/markdown.ts`. Orchid will need both directions.
 - [ ] **Yjs persistence endpoint isolated.** Keep the y-websocket server behind a thin internal API so an alternate auth mode (e.g. one-shot signed URLs for Orchid embeds) can be added without touching the editor.
-- [ ] **Document/Collection IDs are URL-safe.** Use UUIDs or nanoids in routes — anything Orchid can put in `orchid://potion/<workspace>/<doc>` without escaping pain.
+- [ ] **Page IDs are URL-safe.** Use UUIDs or nanoids in routes — anything Orchid can put in `orchid://potion/<workspace>/<pageId>` without escaping pain.
 - [ ] **CORS allowlist is config-driven.** Allow `tauri://localhost`, `https://tauri.localhost`, and an env-configurable list — not hardcoded to a domain.
-- [ ] **Slash command registry is data-driven.** `SlashCommand[]` registered via a `registerSlashCommand()` API so external integrators (or a future Orchid plugin) can add `/ask-orchid` without forking.
+- [ ] **Slash command registry is data-driven.** Registered via a `registerSlashCommand()` API so external integrators (or a future Orchid plugin) can add `/ask-orchid` without forking.
 - [ ] **One sample REST client.** Ship `examples/orchid-export.ts` showing how to authenticate and POST a session — saves the Orchid side a half-day of guessing.
 
 ## Recommended strategy
