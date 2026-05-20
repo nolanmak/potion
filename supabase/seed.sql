@@ -1,37 +1,27 @@
 -- ============================================================
--- seed.sql — Sample data for local dev / demo
+-- seed.sql — sample data for local dev / demo.
 -- ============================================================
 -- Runs automatically on `supabase db reset`.
 -- All identifiers are generic; no real names, emails, or teams.
 -- Re-running this file from a clean DB is safe; UUIDs are fixed.
+--
+-- Matches src/types/schema.ts: 6 tables, single Page model
+-- (type page|database), 7 property types, single Share table.
 -- ============================================================
 
 -- Fixed UUIDs so the frontend can hardcode demo links.
--- Workspace
---   ws:  11111111-1111-1111-1111-111111111111
--- Users
---   alice: aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa
---   bob:   bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb
--- Documents
---   page-welcome:    d0000001-0000-0000-0000-000000000001
---   collection-tasks d0000002-0000-0000-0000-000000000002
---   row-1:           d0000003-0000-0000-0000-000000000003
---   row-2:           d0000004-0000-0000-0000-000000000004
---   row-3:           d0000005-0000-0000-0000-000000000005
---   row-4:           d0000006-0000-0000-0000-000000000006
--- Property defs
---   text:         f0000001-0000-0000-0000-000000000001
---   status:       f0000002-0000-0000-0000-000000000002
---   date:         f0000003-0000-0000-0000-000000000003
---   person:       f0000004-0000-0000-0000-000000000004
---   multi_select: f0000005-0000-0000-0000-000000000005
+--   workspace:        11111111-1111-1111-1111-111111111111
+--   alice (owner):    aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa
+--   bob (member):     bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb
+--   welcome page:     d0000001-0000-0000-0000-000000000001
+--   tasks database:   d0000002-0000-0000-0000-000000000002
+--   row 1..3:         d0000003..d0000005
 
 begin;
 
 -- ------------------------------------------------------------
--- Auth users (Supabase auth.users) — kept minimal.
--- Real Supabase deployments will use auth.signUp; here we
--- insert directly so RLS-aware queries can run against fixed ids.
+-- Auth users (Supabase auth.users). Inserted directly so seeded
+-- ids are stable; real deployments use auth.signUp.
 -- ------------------------------------------------------------
 
 insert into auth.users (id, email, instance_id, aud, role)
@@ -76,162 +66,117 @@ values
 on conflict do nothing;
 
 -- ------------------------------------------------------------
--- Documents
---   1 regular welcome page + 1 collection page (the database) +
---   4 collection rows (children of the collection page).
+-- Pages
+--   * 1 standalone welcome page (type='page', no parent, no database)
+--   * 1 database page (type='database', schema set)
+--   * 3 rows inside that database (type='page', database_id set)
+--
+-- Property defs (stored as JSON on the database page's `schema`):
+--   notes    text
+--   status   select  (todo / in_progress / complete)
+--   due      date
+--   assignee person
+--   done     checkbox
 -- ------------------------------------------------------------
 
-insert into public.documents
-  (id, workspace_id, parent_id, title, icon, cover_url,
-   properties, yjs_state, is_collection, archived_at,
-   created_by, created_at, updated_at, edited_by)
+insert into public.pages
+  (id, workspace_id, type, parent_page_id, database_id,
+   title, icon, properties, schema,
+   created_by, updated_by)
 values
   -- Standalone welcome page
   ('d0000001-0000-0000-0000-000000000001',
    '11111111-1111-1111-1111-111111111111',
-   null,
-   'Welcome to Acme Notes',
-   'wave', null,
-   null, null, false, null,
+   'page', null, null,
+   'Welcome to Acme Notes', 'wave', null, null,
    'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa',
-   now(), now(),
    'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'),
 
-  -- Collection (database) page
+  -- Database page
   ('d0000002-0000-0000-0000-000000000002',
    '11111111-1111-1111-1111-111111111111',
-   null,
-   'Tasks',
-   'check', null,
-   null, null, true, null,
+   'database', null, null,
+   'Tasks', 'check', null,
+   jsonb_build_array(
+     jsonb_build_object('id','notes', 'name','Notes', 'type','text'),
+     jsonb_build_object('id','status','name','Status','type','select',
+       'options', jsonb_build_array(
+         jsonb_build_object('id','todo',       'value','To-do',       'color','gray'),
+         jsonb_build_object('id','in_progress','value','In progress', 'color','blue'),
+         jsonb_build_object('id','complete',   'value','Complete',    'color','green')
+       )
+     ),
+     jsonb_build_object('id','due',     'name','Due',     'type','date'),
+     jsonb_build_object('id','assignee','name','Assignee','type','person'),
+     jsonb_build_object('id','done',    'name','Done',    'type','checkbox')
+   ),
    'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa',
-   now(), now(),
    'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'),
 
   -- Row 1
   ('d0000003-0000-0000-0000-000000000003',
    '11111111-1111-1111-1111-111111111111',
-   'd0000002-0000-0000-0000-000000000002',
-   'Draft project brief', null, null,
+   'page', null, 'd0000002-0000-0000-0000-000000000002',
+   'Draft project brief', null,
    jsonb_build_object(
-     'f0000001-0000-0000-0000-000000000001', jsonb_build_object('type','text','value','Outline scope and goals'),
-     'f0000002-0000-0000-0000-000000000002', jsonb_build_object('type','select','value','todo'),
-     'f0000003-0000-0000-0000-000000000003', jsonb_build_object('type','date','value', jsonb_build_object('start','2026-06-01','end',null)),
-     'f0000004-0000-0000-0000-000000000004', jsonb_build_object('type','person','value', jsonb_build_array('aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa')),
-     'f0000005-0000-0000-0000-000000000005', jsonb_build_object('type','multi_select','value', jsonb_build_array('writing','planning'))
+     'notes',    jsonb_build_object('type','text',    'value','Outline scope and goals'),
+     'status',   jsonb_build_object('type','select',  'value','todo'),
+     'due',      jsonb_build_object('type','date',
+                   'value', jsonb_build_object('start','2026-06-01','end',null)),
+     'assignee', jsonb_build_object('type','person',
+                   'value', jsonb_build_array('aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa')),
+     'done',     jsonb_build_object('type','checkbox','value', false)
    ),
-   null, false, null,
+   null,
    'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa',
-   now(), now(),
    'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'),
 
   -- Row 2
   ('d0000004-0000-0000-0000-000000000004',
    '11111111-1111-1111-1111-111111111111',
-   'd0000002-0000-0000-0000-000000000002',
-   'Wire up authentication', null, null,
+   'page', null, 'd0000002-0000-0000-0000-000000000002',
+   'Wire up authentication', null,
    jsonb_build_object(
-     'f0000001-0000-0000-0000-000000000001', jsonb_build_object('type','text','value','Supabase auth + RLS'),
-     'f0000002-0000-0000-0000-000000000002', jsonb_build_object('type','select','value','in_progress'),
-     'f0000003-0000-0000-0000-000000000003', jsonb_build_object('type','date','value', jsonb_build_object('start','2026-06-03','end',null)),
-     'f0000004-0000-0000-0000-000000000004', jsonb_build_object('type','person','value', jsonb_build_array('bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb')),
-     'f0000005-0000-0000-0000-000000000005', jsonb_build_object('type','multi_select','value', jsonb_build_array('backend','security'))
+     'notes',    jsonb_build_object('type','text',    'value','Supabase auth + RLS'),
+     'status',   jsonb_build_object('type','select',  'value','in_progress'),
+     'due',      jsonb_build_object('type','date',
+                   'value', jsonb_build_object('start','2026-06-03','end',null)),
+     'assignee', jsonb_build_object('type','person',
+                   'value', jsonb_build_array('bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb')),
+     'done',     jsonb_build_object('type','checkbox','value', false)
    ),
-   null, false, null,
+   null,
    'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb',
-   now(), now(),
    'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb'),
 
   -- Row 3
   ('d0000005-0000-0000-0000-000000000005',
    '11111111-1111-1111-1111-111111111111',
-   'd0000002-0000-0000-0000-000000000002',
-   'Polish editor toolbar', null, null,
+   'page', null, 'd0000002-0000-0000-0000-000000000002',
+   'Polish editor toolbar', null,
    jsonb_build_object(
-     'f0000001-0000-0000-0000-000000000001', jsonb_build_object('type','text','value','Hover states + tooltips'),
-     'f0000002-0000-0000-0000-000000000002', jsonb_build_object('type','select','value','complete'),
-     'f0000003-0000-0000-0000-000000000003', jsonb_build_object('type','date','value', jsonb_build_object('start','2026-05-18','end',null)),
-     'f0000004-0000-0000-0000-000000000004', jsonb_build_object('type','person','value', jsonb_build_array('aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa','bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb')),
-     'f0000005-0000-0000-0000-000000000005', jsonb_build_object('type','multi_select','value', jsonb_build_array('frontend','polish'))
+     'notes',    jsonb_build_object('type','text',    'value','Hover states + tooltips'),
+     'status',   jsonb_build_object('type','select',  'value','complete'),
+     'due',      jsonb_build_object('type','date',
+                   'value', jsonb_build_object('start','2026-05-18','end',null)),
+     'assignee', jsonb_build_object('type','person',
+                   'value', jsonb_build_array(
+                     'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa',
+                     'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb'
+                   )),
+     'done',     jsonb_build_object('type','checkbox','value', true)
    ),
-   null, false, null,
+   null,
    'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa',
-   now(), now(),
-   'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'),
-
-  -- Row 4
-  ('d0000006-0000-0000-0000-000000000006',
-   '11111111-1111-1111-1111-111111111111',
-   'd0000002-0000-0000-0000-000000000002',
-   'Investigate sync conflicts', null, null,
-   jsonb_build_object(
-     'f0000001-0000-0000-0000-000000000001', jsonb_build_object('type','text','value','Yjs CRDT edge cases'),
-     'f0000002-0000-0000-0000-000000000002', jsonb_build_object('type','select','value','todo'),
-     'f0000003-0000-0000-0000-000000000003', jsonb_build_object('type','date','value', jsonb_build_object('start','2026-06-10','end','2026-06-12')),
-     'f0000004-0000-0000-0000-000000000004', jsonb_build_object('type','person','value', jsonb_build_array('bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb')),
-     'f0000005-0000-0000-0000-000000000005', jsonb_build_object('type','multi_select','value', jsonb_build_array('research','realtime'))
-   ),
-   null, false, null,
-   'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb',
-   now(), now(),
-   'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb')
+   'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa')
 on conflict (id) do nothing;
 
 -- ------------------------------------------------------------
--- Collection property defs (text, status, date, person, multi_select)
+-- Views over the Tasks database: table, board (groupBy=status), gallery.
 -- ------------------------------------------------------------
 
-insert into public.collection_property_defs
-  (id, collection_id, name, type, config, position)
-values
-  ('f0000001-0000-0000-0000-000000000001',
-   'd0000002-0000-0000-0000-000000000002',
-   'Notes', 'text', '{}'::jsonb, 0),
-
-  ('f0000002-0000-0000-0000-000000000002',
-   'd0000002-0000-0000-0000-000000000002',
-   'Status', 'status',
-   jsonb_build_object(
-     'options', jsonb_build_array(
-       jsonb_build_object('id','todo',        'value','To-do',       'group','To-do',       'color','gray'),
-       jsonb_build_object('id','in_progress', 'value','In progress', 'group','In progress', 'color','blue'),
-       jsonb_build_object('id','complete',    'value','Complete',    'group','Complete',    'color','green')
-     )
-   ),
-   1),
-
-  ('f0000003-0000-0000-0000-000000000003',
-   'd0000002-0000-0000-0000-000000000002',
-   'Due', 'date', '{}'::jsonb, 2),
-
-  ('f0000004-0000-0000-0000-000000000004',
-   'd0000002-0000-0000-0000-000000000002',
-   'Assignee', 'person', '{}'::jsonb, 3),
-
-  ('f0000005-0000-0000-0000-000000000005',
-   'd0000002-0000-0000-0000-000000000002',
-   'Tags', 'multi_select',
-   jsonb_build_object(
-     'options', jsonb_build_array(
-       jsonb_build_object('id','writing',  'value','writing',  'color','yellow'),
-       jsonb_build_object('id','planning', 'value','planning', 'color','orange'),
-       jsonb_build_object('id','backend',  'value','backend',  'color','blue'),
-       jsonb_build_object('id','security', 'value','security', 'color','red'),
-       jsonb_build_object('id','frontend', 'value','frontend', 'color','purple'),
-       jsonb_build_object('id','polish',   'value','polish',   'color','pink'),
-       jsonb_build_object('id','research', 'value','research', 'color','brown'),
-       jsonb_build_object('id','realtime', 'value','realtime', 'color','green')
-     )
-   ),
-   4)
-on conflict (id) do nothing;
-
--- ------------------------------------------------------------
--- Collection views: table, board (groupBy=status), gallery
--- ------------------------------------------------------------
-
-insert into public.collection_views
-  (id, collection_id, name, kind, config, position)
+insert into public.views
+  (id, database_id, name, type, config, position)
 values
   ('11110001-0000-0000-0000-000000000001',
    'd0000002-0000-0000-0000-000000000002',
@@ -239,11 +184,11 @@ values
    jsonb_build_object(
      'type','table',
      'properties', jsonb_build_array(
-       jsonb_build_object('propertyId','f0000001-0000-0000-0000-000000000001','visible',true),
-       jsonb_build_object('propertyId','f0000002-0000-0000-0000-000000000002','visible',true),
-       jsonb_build_object('propertyId','f0000003-0000-0000-0000-000000000003','visible',true),
-       jsonb_build_object('propertyId','f0000004-0000-0000-0000-000000000004','visible',true),
-       jsonb_build_object('propertyId','f0000005-0000-0000-0000-000000000005','visible',true)
+       jsonb_build_object('propertyId','notes',   'visible',true),
+       jsonb_build_object('propertyId','status',  'visible',true),
+       jsonb_build_object('propertyId','due',     'visible',true),
+       jsonb_build_object('propertyId','assignee','visible',true),
+       jsonb_build_object('propertyId','done',    'visible',true)
      )
    ),
    0),
@@ -253,11 +198,11 @@ values
    'By status', 'board',
    jsonb_build_object(
      'type','board',
-     'groupBy','f0000002-0000-0000-0000-000000000002',
+     'groupBy','status',
      'properties', jsonb_build_array(
-       jsonb_build_object('propertyId','f0000001-0000-0000-0000-000000000001','visible',true),
-       jsonb_build_object('propertyId','f0000003-0000-0000-0000-000000000003','visible',true),
-       jsonb_build_object('propertyId','f0000004-0000-0000-0000-000000000004','visible',true)
+       jsonb_build_object('propertyId','notes',   'visible',true),
+       jsonb_build_object('propertyId','due',     'visible',true),
+       jsonb_build_object('propertyId','assignee','visible',true)
      )
    ),
    1),
@@ -268,42 +213,25 @@ values
    jsonb_build_object(
      'type','gallery',
      'properties', jsonb_build_array(
-       jsonb_build_object('propertyId','f0000001-0000-0000-0000-000000000001','visible',true),
-       jsonb_build_object('propertyId','f0000002-0000-0000-0000-000000000002','visible',true),
-       jsonb_build_object('propertyId','f0000005-0000-0000-0000-000000000005','visible',true)
+       jsonb_build_object('propertyId','notes', 'visible',true),
+       jsonb_build_object('propertyId','status','visible',true)
      )
    ),
    2)
 on conflict (id) do nothing;
 
 -- ------------------------------------------------------------
--- One pending workspace invite
+-- One demo share: read-only token for the welcome page.
 -- ------------------------------------------------------------
 
-insert into public.workspace_invites
-  (id, workspace_id, email, role, token, invited_by, accepted_at, expires_at)
+insert into public.shares
+  (id, page_id, token, access, created_by)
 values
   ('cccccccc-cccc-cccc-cccc-cccccccccccc',
-   '11111111-1111-1111-1111-111111111111',
-   'carol@example.com', 'member',
-   'demo-invite-token-0001',
-   'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa',
-   null,
-   now() + interval '7 days')
+   'd0000001-0000-0000-0000-000000000001',
+   'demo-share-token-0001',
+   'read',
+   'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa')
 on conflict (id) do nothing;
-
--- ------------------------------------------------------------
--- One explicit document permission (Bob = editor on welcome page)
--- ------------------------------------------------------------
-
-insert into public.document_permissions
-  (document_id, user_id, role, granted_by, created_at)
-values
-  ('d0000001-0000-0000-0000-000000000001',
-   'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb',
-   'editor',
-   'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa',
-   now())
-on conflict do nothing;
 
 commit;
