@@ -1,73 +1,67 @@
-# React + TypeScript + Vite
+# Potion
 
-This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
+A team collaboration platform built for **The Greenfield Games Ep. 4**.
 
-Currently, two official plugins are available:
+The challenge: solve the problems Notion solves — shared docs, structured data, team knowledge — without building a Notion clone. This is our take, custom-tuned for the way we work.
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+The full brief lives at [`docs/The Greenfield Games Ep 4.pdf`](docs/The%20Greenfield%20Games%20Ep%204.pdf).
 
-## React Compiler
+## What we're building
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
+### Core requirements
 
-## Expanding the ESLint configuration
+- **Documents** — individual pages with properties and a rich-text body
+- **Collections** — database-style groupings of documents, with relationships between them
+- **Views** — render a collection as Card, Table, or Kanban
+- **Team management** — invite teammates, manage access
+- **Slash commands** — at minimum: embed a YouTube video, turn a link into a share card
 
-If you are developing a production application, we recommend updating the configuration to enable type-aware lint rules:
+### Stretch goals
 
-```js
-export default defineConfig([
-  globalIgnores(['dist']),
-  {
-    files: ['**/*.{ts,tsx}'],
-    extends: [
-      // Other configs...
+- Drag-and-drop block reordering
+- Collaborative real-time editing
+- Sorting and filtering on collection properties
+- Search (ideally agentic)
 
-      // Remove tseslint.configs.recommended and replace with this
-      tseslint.configs.recommendedTypeChecked,
-      // Alternatively, use this for stricter rules
-      tseslint.configs.strictTypeChecked,
-      // Optionally, add this for stylistic rules
-      tseslint.configs.stylisticTypeChecked,
+### Judge walkthrough — the app must let a judge
 
-      // Other configs...
-    ],
-    languageOptions: {
-      parserOptions: {
-        project: ['./tsconfig.node.json', './tsconfig.app.json'],
-        tsconfigRootDir: import.meta.dirname,
-      },
-      // other options...
-    },
-  },
-])
+1. Create a new document, format it, and share it with a teammate
+2. Run a slash command to embed a YouTube video
+3. Run a slash command to turn a link into a share card
+4. Create a Table view of a collection
+5. Create a Kanban board view of a collection
+
+## Stack
+
+- **Vite 8** + **React 19** + **TypeScript 6**
+- **ESLint 10** + `typescript-eslint`
+- **Netlify** for deployment (see `netlify.toml`)
+
+## Scripts
+
+```bash
+npm install      # install dependencies
+npm run dev      # start the dev server
+npm run build    # type-check and build for production
+npm run lint     # run ESLint
+npm run preview  # preview the production build locally
 ```
 
-You can also install [eslint-plugin-react-x](https://github.com/Rel1cx/eslint-react/tree/main/packages/plugins/eslint-plugin-react-x) and [eslint-plugin-react-dom](https://github.com/Rel1cx/eslint-react/tree/main/packages/plugins/eslint-plugin-react-dom) for React-specific lint rules:
+## Working principles (from the brief)
 
-```js
-// eslint.config.js
-import reactX from 'eslint-plugin-react-x'
-import reactDom from 'eslint-plugin-react-dom'
+- **Basics first.** Judges score the requirements before they score the polish. Hit the brief, then take creative liberties.
+- **Ship on milestones.** Always be in a state where we can roll back and deploy. Don't merge half-finished features into the trunk.
+- **Onboarding matters.** Judges open the URL cold — first-run experience is part of the product.
+- **Stay anonymous.** Blind judging. No identifying info anywhere in the app.
+- **Be resilient.** Flaky wifi is expected. Design for offline-tolerant workflows where possible.
 
-export default defineConfig([
-  globalIgnores(['dist']),
-  {
-    files: ['**/*.{ts,tsx}'],
-    extends: [
-      // Other configs...
-      // Enable lint rules for React
-      reactX.configs['recommended-typescript'],
-      // Enable lint rules for React DOM
-      reactDom.configs.recommended,
-    ],
-    languageOptions: {
-      parserOptions: {
-        project: ['./tsconfig.node.json', './tsconfig.app.json'],
-        tsconfigRootDir: import.meta.dirname,
-      },
-      // other options...
-    },
-  },
-])
+## Repo layout
+
+```
+potion/
+├── docs/                # Brief and reference material
+├── public/              # Static assets served as-is
+├── src/                 # App source
+├── netlify.toml         # Deploy config
+└── ...                  # Vite / TS / ESLint config
 ```
