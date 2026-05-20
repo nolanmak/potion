@@ -1,5 +1,7 @@
 import { Link, Outlet } from 'react-router-dom';
 import type { CSSProperties } from 'react';
+import { Toaster } from '@/components/ui/toaster';
+import { toast } from '@/lib/toast';
 
 // Notion-style two-pane shell. Real workspace tree + page list
 // will replace the placeholders once the team/onboarding epics
@@ -95,7 +97,7 @@ export default function RootLayout() {
   const handleNewPage = () => {
     // Real "create page" flow is owned by the editor lane.
     // Placeholder: just notify so the button is visibly wired.
-    alert('New page coming soon!');
+    toast('New page coming soon — wire me up in #18');
   };
 
   return (
@@ -126,6 +128,8 @@ export default function RootLayout() {
       <main style={main}>
         <Outlet />
       </main>
+
+      <Toaster />
     </div>
   );
 }
