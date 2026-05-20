@@ -1,12 +1,13 @@
 // ============================================================
-// Greenfield Games Ep.4 — Collaboration Platform Schema
-// Plate.js + Yjs + Postgres
+// Potion — Collaboration Platform Schema
+// 5 tables: User, Workspace, WorkspaceMember, Page, View, Share
+// Editor content lives in Yjs/Plate via Hocuspocus, not here.
 // ============================================================
 
 // --- Auth & Teams ---
 
 export interface User {
-  id: string;                // uuid
+  id: string;
   email: string;
   name: string;
   avatarUrl: string | null;
@@ -16,7 +17,7 @@ export interface User {
 export interface Workspace {
   id: string;
   name: string;
-  slug: string;             // URL-safe identifier
+  slug: string;
   iconUrl: string | null;
   createdAt: Date;
 }
@@ -31,29 +32,36 @@ export interface WorkspaceMember {
   joinedAt: Date;
 }
 
-export interface Invite {
+// --- Pages ---
+// A Page is either a standalone page or a database.
+// Database rows are also Pages, with databaseId set.
+
+export type PageType = "page" | "database";
+
+export interface Page {
   id: string;
   workspaceId: string;
-  email: string;
-  role: WorkspaceRole;
-  invitedBy: string;        // userId
-  token: string;            // unique invite token
-  expiresAt: Date;
-  acceptedAt: Date | null;
-}
+  type: PageType;
 
-// --- Documents ---
+  // Tree nesting — sidebar, breadcrumbs, subpages.
+  parentPageId: string | null;
 
-export interface Document {
-  id: string;
-  workspaceId: string;
-  collectionId: string | null;   // null = standalone page, set = database row
-  parentId: string | null;       // for nested pages
+  // Non-null only when this page is a row inside a database.
+  databaseId: string | null;
+
   title: string;
-  icon: string | null;           // emoji or URL
+  icon: string | null;
   coverUrl: string | null;
-  properties: Record<string, PropertyValue>;  // keyed by PropertyDef.id
-  position: number;              // sort order within parent or collection
+
+  // Property values for database rows, keyed by PropertyDef.id.
+  // null for standalone pages that aren't in a database.
+  properties: Record<string, PropertyValue> | null;
+
+  // Column definitions. Non-null only when type === "database".
+  schema: PropertyDef[] | null;
+
+  position: number;
+
   createdBy: string;
   updatedBy: string;
   createdAt: Date;
@@ -61,69 +69,28 @@ export interface Document {
   archivedAt: Date | null;
 }
 
-// --- Rich Text / Collaboration ---
-// Plate.js editor content lives in Yjs, not in Postgres.
-// We store the Yjs binary state for persistence and cold-start.
-
-export interface YjsState {
-  documentId: string;        // 1:1 with Document
-  state: Uint8Array;         // Y.encodeStateAsUpdate(ydoc)
-  stateVector: Uint8Array;   // Y.encodeStateVector(ydoc) — for efficient sync
-  updatedAt: Date;
-}
-
-// --- Collections (the "database" feature) ---
-
-export interface Collection {
-  id: string;
-  workspaceId: string;
-  documentId: string;        // every collection is backed by a document (the "page" it lives on)
-  name: string;
-  icon: string | null;
-  schema: PropertyDef[];     // ordered column definitions
-  defaultViewId: string | null;
-  createdAt: Date;
-  updatedAt: Date;
-}
+// Yjs document naming convention (not a column):
+// const ydocName = (pageId: string) => `page:${pageId}`;
+// Hocuspocus uses this to map connections to persisted documents.
 
 // --- Property System ---
 
 export type PropertyType =
-  | "title"
   | "text"
   | "number"
   | "select"
-  | "multi_select"
-  | "status"
   | "date"
   | "person"
   | "checkbox"
-  | "url"
-  | "email"
   | "relation";
 
 export interface PropertyDef {
-  id: string;                // short stable ID (like Notion's "BmuX")
+  id: string;
   name: string;
   type: PropertyType;
-  config: PropertyConfig;
+  options?: SelectOption[];       // only for select
+  relationPageId?: string;        // only for relation: the target database page id
 }
-
-export type PropertyConfig =
-  | { type: "title" }
-  | { type: "text" }
-  | { type: "number"; format?: NumberFormat }
-  | { type: "select"; options: SelectOption[] }
-  | { type: "multi_select"; options: SelectOption[] }
-  | { type: "status"; groups: StatusGroup[]; options: SelectOption[] }
-  | { type: "date" }
-  | { type: "person" }
-  | { type: "checkbox" }
-  | { type: "url" }
-  | { type: "email" }
-  | { type: "relation"; collectionId: string; bidirectional: boolean };
-
-export type NumberFormat = "number" | "currency" | "percent";
 
 export interface SelectOption {
   id: string;
@@ -135,81 +102,63 @@ export type SelectColor =
   | "default" | "gray" | "brown" | "orange" | "yellow"
   | "green" | "blue" | "purple" | "pink" | "red";
 
-export interface StatusGroup {
-  id: string;
-  name: string;              // "To-do", "In progress", "Complete"
-  optionIds: string[];
-}
-
-// --- Property Values (stored as JSON on Document.properties) ---
+// --- Property Values ---
+// Stored as JSON on Page.properties, keyed by PropertyDef.id.
 
 export type PropertyValue =
-  | { type: "title"; value: string }
   | { type: "text"; value: string }
   | { type: "number"; value: number | null }
-  | { type: "select"; value: string | null }          // optionId
-  | { type: "multi_select"; value: string[] }          // optionIds
-  | { type: "status"; value: string | null }           // optionId
+  | { type: "select"; value: string | null }
   | { type: "date"; value: DateValue | null }
-  | { type: "person"; value: string[] }                // userIds
+  | { type: "person"; value: string[] }
   | { type: "checkbox"; value: boolean }
-  | { type: "url"; value: string | null }
-  | { type: "email"; value: string | null }
-  | { type: "relation"; value: string[] };             // documentIds
+  | { type: "relation"; value: string[] };
 
 export interface DateValue {
-  start: string;             // ISO date string
-  end: string | null;        // null = single date, set = date range
+  start: string;
+  end: string | null;
 }
 
 // --- Views ---
+// A view is a lens over a database's rows: filter, sort, layout.
 
 export type ViewType = "table" | "board" | "gallery";
 
 export interface View {
   id: string;
-  collectionId: string;
+  databaseId: string;
   name: string;
   type: ViewType;
   config: ViewConfig;
   filter: FilterGroup | null;
   sorts: Sort[];
+  position: number;
   createdAt: Date;
   updatedAt: Date;
 }
 
-export type ViewConfig =
-  | TableViewConfig
-  | BoardViewConfig
-  | GalleryViewConfig;
+export type ViewConfig = TableConfig | BoardConfig | GalleryConfig;
 
-export interface TableViewConfig {
+export interface TableConfig {
   type: "table";
-  properties: ViewProperty[];      // column visibility and width
-  wrapCells: boolean;
+  properties: ViewProperty[];
 }
 
-export interface BoardViewConfig {
+export interface BoardConfig {
   type: "board";
-  groupBy: {
-    propertyId: string;            // must be select, status, or multi_select
-    hideEmptyGroups: boolean;
-  };
-  properties: ViewProperty[];      // card properties
-  cardSize: "small" | "medium";
+  groupBy: string;                // propertyId of a select property
+  properties: ViewProperty[];
 }
 
-export interface GalleryViewConfig {
+export interface GalleryConfig {
   type: "gallery";
-  properties: ViewProperty[];      // card properties
-  coverProperty: string | null;    // propertyId for cover image, or null for page cover
-  cardSize: "small" | "medium" | "large";
+  properties: ViewProperty[];
 }
 
 export interface ViewProperty {
   propertyId: string;
   visible: boolean;
-  width: number | null;            // px, only for table
+  width?: number;
 }
 
 // --- Filtering & Sorting ---
@@ -222,66 +171,30 @@ export interface FilterGroup {
 export interface FilterCondition {
   propertyId: string;
   operator: FilterOperator;
-  value: unknown;
+  value: string | number | boolean | string[] | null;
 }
 
 export type FilterOperator =
   | "equals" | "not_equals"
   | "contains" | "not_contains"
-  | "starts_with" | "ends_with"
   | "is_empty" | "is_not_empty"
-  | "gt" | "gte" | "lt" | "lte"
-  | "date_is" | "date_before" | "date_after";
+  | "gt" | "gte" | "lt" | "lte";
 
 export interface Sort {
   propertyId: string;
   direction: "asc" | "desc";
 }
 
-// --- Access Control ---
+// --- Sharing ---
+// Link-based access. Generate a token, share the URL, recipient gets access.
 
-export type PermissionLevel = "full_access" | "editor" | "viewer";
-
-export interface DocumentPermission {
+export interface Share {
   id: string;
-  documentId: string;
-  userId: string | null;           // null = workspace-wide default
-  level: PermissionLevel;
-  grantedBy: string;
-  grantedAt: Date;
-}
-
-// --- Slash Command Registry (Plate.js integration) ---
-// Not stored in DB — this is the type for the slash menu config
-
-export interface SlashCommand {
-  id: string;
-  label: string;
-  description: string;
-  icon: string;
-  keywords: string[];              // search aliases
-  action: SlashAction;
-}
-
-export type SlashAction =
-  | { type: "insert_block"; blockType: string }
-  | { type: "embed_media"; mediaType: "video" | "image" | "file" | "audio" }
-  | { type: "embed_url" }          // generic URL embed / bookmark
-  | { type: "create_collection"; viewType: ViewType }
-  | { type: "turn_into"; blockType: string };
-
-// --- Realtime / Collaboration (Yjs layer, not DB) ---
-// These types describe the wire protocol, not stored data
-
-export interface PresenceState {
-  userId: string;
-  name: string;
-  avatarUrl: string | null;
-  cursor: CursorPosition | null;
-  lastActive: number;              // timestamp
-}
-
-export interface CursorPosition {
-  anchor: { path: number[]; offset: number };
-  focus: { path: number[]; offset: number };
+  pageId: string;
+  token: string;
+  access: "read" | "write";
+  createdBy: string;
+  createdAt: Date;
+  expiresAt: Date | null;
+  revokedAt: Date | null;
 }
